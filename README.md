@@ -57,5 +57,15 @@ Any sensor can take `invert: true` if its sign is the other way round. kW sensor
 | `show_other` / `other_name` | false / Other | untracked consumption bubble |
 | `device_line_color` | `home` | `home` or `device` |
 | `spoke_length` | 45 | preferred gap between home and devices |
+| `zoom` | true | pinch / Ctrl+scroll to zoom, drag to pan, double-click to reset |
+| `max_zoom` | 4 | |
 
 Clicking a bubble opens more-info for its entity.
+
+## Zoom
+
+- Phone/tablet: pinch to zoom, drag with one finger to pan once zoomed in.
+- Desktop: pinch on the trackpad or Ctrl/⌘ + scroll; drag to pan; double-click to zoom in or reset.
+- The +, − and ⟲ buttons in the top-right corner do the same.
+
+Plain scrolling still scrolls the dashboard, and the zoom stays put while values update.

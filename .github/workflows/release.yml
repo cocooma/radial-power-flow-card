@@ -1,6 +1,8 @@
 name: Release
 
 on:
+  push:
+    tags: ["v*"]
   release:
     types: [published]
 
@@ -12,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       # stamp the tag into the card so the console banner matches the release
       - name: Set version from tag
@@ -19,6 +23,19 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           sed -i "s/^const RPF_VERSION = \".*\";/const RPF_VERSION = \"$v\";/" radial-power-flow-card.js
           grep -n "RPF_VERSION =" radial-power-flow-card.js
+
+      # pushing a tag is enough; annotated tag message becomes the notes
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "release already exists"
+          elif [ "$(git cat-file -t "$GITHUB_REF_NAME")" = "tag" ]; then
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-from-tag --verify-tag
+          else
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
 
       - name: Attach card to release
         env:

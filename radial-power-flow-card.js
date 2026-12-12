@@ -3,7 +3,7 @@
  * Home in the middle, any number of devices around it.
  * Bubble size follows the device's current power.
  */
-const RPF_VERSION = "0.1.0";
+const RPF_VERSION = "0.2.0";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -38,7 +38,16 @@ const NS = "http://www.w3.org/2000/svg";
 const CSS = `
   ha-card { padding: 12px 8px 8px; overflow: hidden; }
   .title { font-size: 22px; font-weight: 500; padding: 2px 12px 0; color: var(--primary-text-color); }
-  svg { width: 100%; height: auto; display: block; }
+  .stage { position: relative; }
+  svg { width: 100%; height: auto; display: block; touch-action: pan-y; user-select: none; }
+  svg.zoomed { touch-action: none; cursor: grab; }
+  svg.panning { cursor: grabbing; }
+  .zoom { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px;
+          opacity: 0.35; transition: opacity 0.2s; }
+  .stage:hover .zoom, .zoom.active { opacity: 1; }
+  .zoom button { width: 28px; height: 28px; border-radius: 50%; cursor: pointer; padding: 0;
+                 border: 1px solid var(--divider-color, #888); font-size: 16px; line-height: 1;
+                 background: var(--card-background-color, #1c1c1c); color: var(--primary-text-color, #fff); }
   text { fill: var(--primary-text-color, #fff); font-family: inherit; dominant-baseline: middle; }
   .name { fill: var(--secondary-text-color, #bbb); }
   .val { font-weight: 600; }
@@ -132,6 +141,8 @@ class RadialPowerFlowCard extends HTMLElement {
       hide_zero: !!c.hide_zero,
       zero_threshold: c.zero_threshold ?? 1,
       show_other: !!c.show_other,
+      zoom: c.zoom !== false,
+      max_zoom: c.max_zoom ?? 4,
       other_name: c.other_name || "Other",
       device_line_color: c.device_line_color || "home",
       spoke: c.spoke_length ?? 45,
@@ -213,8 +224,13 @@ class RadialPowerFlowCard extends HTMLElement {
       t.textContent = c.title;
       card.appendChild(t);
     }
+    const stage = document.createElement("div");
+    stage.className = "stage";
+    card.appendChild(stage);
     this._svg = el("svg", { viewBox: `0 0 ${VB_W} ${VB_H}` });
-    card.appendChild(this._svg);
+    stage.appendChild(this._svg);
+    this._view = { x: 0, y: 0, w: VB_W, h: VB_H };
+    if (c.zoom) this._setupZoom(stage);
     this._linesLayer = el("g", {}, this._svg);
     this._nodesLayer = el("g", {}, this._svg);
     this._links = new Map();
@@ -240,6 +256,128 @@ class RadialPowerFlowCard extends HTMLElement {
       this._els.set(d.key, this._bubble(d.key, d.color, d.entity));
     }
     this._built = true;
+  }
+
+  // ---------- zoom / pan ----------
+
+  _setupZoom(stage) {
+    const svg = this._svg;
+    const bar = document.createElement("div");
+    bar.className = "zoom";
+    for (const [label, title, fn] of [
+      ["+", "Zoom in", () => this._zoomAt(1.5)],
+      ["−", "Zoom out", () => this._zoomAt(1 / 1.5)],
+      ["⟲", "Reset zoom", () => this._resetZoom()],
+    ]) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("click", (e) => { e.stopPropagation(); fn(); });
+      bar.appendChild(b);
+    }
+    stage.appendChild(bar);
+    this._zoomBar = bar;
+
+    // pinch on a trackpad arrives as ctrl+wheel; plain wheel keeps scrolling the page
+    svg.addEventListener("wheel", (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      // mouse wheel ticks are big and few, trackpad pinch deltas small and many
+      const f = Math.abs(e.deltaY) >= 40 ? (e.deltaY < 0 ? 1.2 : 1 / 1.2) : Math.exp(-e.deltaY * 0.01);
+      this._zoomAt(f, e.clientX, e.clientY);
+    }, { passive: false });
+
+    svg.addEventListener("dblclick", (e) => {
+      e.preventDefault();
+      if (this._view.w < VB_W - 0.5) this._resetZoom();
+      else this._zoomAt(2, e.clientX, e.clientY);
+    });
+
+    const pts = new Map();
+    let last = null;    // previous centre/spread of the active pointers
+    let moved = 0;
+
+    const snapshot = () => {
+      const p = [...pts.values()];
+      const cx = p.reduce((s, q) => s + q.x, 0) / p.length;
+      const cy = p.reduce((s, q) => s + q.y, 0) / p.length;
+      const spread = p.length > 1 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0;
+      return { cx, cy, spread, n: p.length };
+    };
+
+    svg.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      last = snapshot();
+      if (pts.size === 1) moved = 0;
+    });
+
+    svg.addEventListener("pointermove", (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const now = snapshot();
+      if (!last || now.n !== last.n) { last = now; return; }
+      const zoomed = this._view.w < VB_W - 0.5;
+      if (now.n === 1 && !zoomed) { last = now; return; } // let the page scroll
+      moved += Math.hypot(now.cx - last.cx, now.cy - last.cy) + Math.abs(now.spread - last.spread);
+      if (moved > 4) {
+        if (!svg.hasPointerCapture(e.pointerId)) svg.setPointerCapture(e.pointerId);
+        svg.classList.add("panning");
+      }
+      if (now.n > 1 && last.spread > 0) this._zoomAt(now.spread / last.spread, now.cx, now.cy);
+      this._panBy(now.cx - last.cx, now.cy - last.cy);
+      last = now;
+    });
+
+    const end = (e) => {
+      pts.delete(e.pointerId);
+      last = pts.size ? snapshot() : null;
+      if (!pts.size) svg.classList.remove("panning");
+    };
+    svg.addEventListener("pointerup", end);
+    svg.addEventListener("pointercancel", end);
+
+    // a drag shouldn't count as a click on a bubble
+    svg.addEventListener("click", (e) => {
+      if (moved > 4) { e.stopPropagation(); e.preventDefault(); moved = 0; }
+    }, true);
+  }
+
+  _zoomAt(factor, clientX, clientY) {
+    const v = this._view;
+    const rect = this._svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const fx = clientX == null ? 0.5 : (clientX - rect.left) / rect.width;
+    const fy = clientY == null ? 0.5 : (clientY - rect.top) / rect.height;
+    const px = v.x + fx * v.w, py = v.y + fy * v.h;
+    const w = clamp(v.w / factor, VB_W / this._config.max_zoom, VB_W);
+    const h = (w * VB_H) / VB_W;
+    this._view = { x: px - fx * w, y: py - fy * h, w, h };
+    this._applyView();
+  }
+
+  _panBy(dxClient, dyClient) {
+    const rect = this._svg.getBoundingClientRect();
+    if (!rect.width) return;
+    const v = this._view;
+    v.x -= (dxClient / rect.width) * v.w;
+    v.y -= (dyClient / rect.height) * v.h;
+    this._applyView();
+  }
+
+  _resetZoom() {
+    this._view = { x: 0, y: 0, w: VB_W, h: VB_H };
+    this._applyView();
+  }
+
+  _applyView() {
+    const v = this._view;
+    v.x = clamp(v.x, 0, VB_W - v.w);
+    v.y = clamp(v.y, 0, VB_H - v.h);
+    this._svg.setAttribute("viewBox", `${v.x.toFixed(1)} ${v.y.toFixed(1)} ${v.w.toFixed(1)} ${v.h.toFixed(1)}`);
+    const zoomed = v.w < VB_W - 0.5;
+    this._svg.classList.toggle("zoomed", zoomed);
+    this._zoomBar?.classList.toggle("active", zoomed);
   }
 
   _link(key, color) {
