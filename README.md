@@ -1,0 +1,61 @@
+# Radial Power Flow Card
+
+[![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
+[![Validate](https://github.com/cocooma/radial-power-flow-card/actions/workflows/validate.yml/badge.svg)](https://github.com/cocooma/radial-power-flow-card/actions/workflows/validate.yml)
+[![Release](https://img.shields.io/github/v/release/cocooma/radial-power-flow-card)](https://github.com/cocooma/radial-power-flow-card/releases)
+
+Home Assistant card that puts the house in the middle and every power-monitored device around it. Bubble size follows each device's current power, and the layout reshuffles smoothly when something big switches on.
+
+No build step, a single JS file.
+
+![Radial Power Flow Card](docs/screenshot.png)
+
+## Install
+
+### HACS
+
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cocooma&repository=radial-power-flow-card&category=plugin)
+
+Or by hand: HACS → ⋮ → Custom repositories → `https://github.com/cocooma/radial-power-flow-card`, type **Dashboard**. Then download it and reload the browser.
+
+### Manual
+
+Copy `radial-power-flow-card.js` to `config/www/`, then add a dashboard resource:
+`/local/radial-power-flow-card.js` (type: JavaScript module).
+
+## Config
+
+```yaml
+type: custom:radial-power-flow-card
+title: House Consumption
+grid: sensor.grid_power              # + import, - export
+battery:
+  entity: sensor.battery_power       # + discharge, - charge
+  state_of_charge: sensor.battery_soc
+# solar: sensor.solar_power
+# home: sensor.house_power           # optional, otherwise grid + battery + solar
+max_power: 3000                      # W where a bubble reaches max size
+show_other: true                     # bubble for untracked consumption
+devices:
+  - entity: sensor.kitchen_tv_power
+    name: Kitchen TV
+  - entity: sensor.garage_fridges_power
+    name: Garage Fridges
+    color: "#4dd0e1"
+  - sensor.oven_power                # short form, uses friendly_name
+```
+
+Any sensor can take `invert: true` if its sign is the other way round. kW sensors are converted automatically.
+
+| Option | Default | |
+|---|---|---|
+| `min_radius` / `max_radius` | 28 / 60 | bubble radius range |
+| `max_power` | 3000 | power (W) that gives `max_radius` |
+| `scale` | `sqrt` | `sqrt` (area follows power), `linear`, `log`, `fixed` |
+| `hide_zero` | false | hide devices below `zero_threshold` |
+| `zero_threshold` | 1 | W |
+| `show_other` / `other_name` | false / Other | untracked consumption bubble |
+| `device_line_color` | `home` | `home` or `device` |
+| `spoke_length` | 45 | preferred gap between home and devices |
+
+Clicking a bubble opens more-info for its entity.

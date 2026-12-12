@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # stamp the tag into the card so the console banner matches the release
+      - name: Set version from tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          sed -i "s/^const RPF_VERSION = \".*\";/const RPF_VERSION = \"$v\";/" radial-power-flow-card.js
+          grep -n "RPF_VERSION =" radial-power-flow-card.js
+
+      - name: Attach card to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" radial-power-flow-card.js --clobber

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Radial Power Flow Card demo</title>
+<style>
+  body { background: #111; color: #eee; font-family: Roboto, Arial, sans-serif; margin: 0; padding: 16px;
+         --primary-text-color: #f1f1f1; --secondary-text-color: #b5b5b5; --card-background-color: #1c1c1c; }
+  ha-card { display: block; background: #1c1c1c; border-radius: 12px; max-width: 520px; }
+  .controls { margin: 12px 0; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="controls">
+  <label><input type="checkbox" id="live" checked> randomise values every 3 s</label>
+</div>
+<div id="host"></div>
+<script src="radial-power-flow-card.js"></script>
+<script>
+  const devices = [
+    ["kitchen_tv", "Kitchen TV", 148],
+    ["washing_machine", "Washing Machine", 0],
+    ["dishwasher", "Dishwasher", 0],
+    ["tumble_drier", "Tumble Drier", 0],
+    ["oven", "Oven", 0],
+    ["small_dishwasher", "Small dishwasher", 0],
+    ["garage_fridges", "Garage Fridges", 101],
+    ["garage_booster", "Garage Booster", 6],
+    ["american_fridge", "American Fridge", 6],
+    ["snug_socket", "Snug Socket", 0],
+    ["workshop", "Workshop", 0],
+    ["ha_sensors", "Home Assistant and sensors", 0],
+    ["kitchen_high", "Kitchen High Level", 6],
+    ["lounge_booster", "Lounge Booster", 0],
+    ["immersion", "Immersion Heater", 0],
+    ["lucy_bed", "Lucy Bed Right Side", 0],
+    ["terry_charger", "Terry Charger", 0],
+  ];
+  const states = {
+    "sensor.grid_power": { state: "10.9", attributes: { unit_of_measurement: "kW" } },
+    "sensor.battery_power": { state: "-9000", attributes: { unit_of_measurement: "W" } },
+    "sensor.battery_soc": { state: "22", attributes: { unit_of_measurement: "%" } },
+  };
+  for (const [id, , w] of devices) states[`sensor.${id}_power`] = { state: String(w), attributes: { unit_of_measurement: "W" } };
+
+  const card = document.createElement("radial-power-flow-card");
+  card.setConfig({
+    title: "House Consumption",
+    grid: "sensor.grid_power",
+    battery: { entity: "sensor.battery_power", state_of_charge: "sensor.battery_soc" },
+    max_power: 3000,
+    show_other: true,
+    devices: devices.map(([id, name]) => ({ entity: `sensor.${id}_power`, name })),
+  });
+  document.getElementById("host").appendChild(card);
+  const push = () => { card.hass = { states: JSON.parse(JSON.stringify(states)) }; };
+  push();
+
+  const big = { oven: 2400, washing_machine: 1900, dishwasher: 1800, tumble_drier: 2200, immersion: 3000, terry_charger: 2300, workshop: 900 };
+  window.randomise = () => {
+    for (const [id, , base] of devices) {
+      let w = base;
+      if (big[id] && Math.random() < 0.3) w = big[id] * (0.6 + Math.random() * 0.4);
+      else if (base) w = base * (0.7 + Math.random() * 0.6);
+      states[`sensor.${id}_power`].state = w.toFixed(0);
+    }
+    const sum = devices.reduce((s, [id]) => s + +states[`sensor.${id}_power`].state, 0) + 1500;
+    states["sensor.grid_power"].state = ((sum + 9000) / 1000).toFixed(2);
+    push();
+  };
+  setInterval(() => { if (document.getElementById("live").checked) randomise(); }, 3000);
+</script>
+</body>
+</html>
