@@ -76,6 +76,7 @@ grid:
 battery:
   charge: sensor.battery_charge_energy
   discharge: sensor.battery_discharge_energy
+  charge_from_grid: sensor.grid_to_battery_energy   # optional, see below
 solar: sensor.solar_energy
 # home: sensor.house_energy          # optional, otherwise worked out from the above
 max_energy: 10                       # kWh where a bubble reaches max size
@@ -86,6 +87,8 @@ devices:
   - entity: sensor.towel_rail_energy_today
     use_state: true                  # sensor already resets daily, read it as-is
 ```
+
+The battery shows how much it charged (↓) and discharged (↑), and how the charge splits between solar (orange dot) and grid (blue dot). Hover it for the full numbers. Daily totals alone can't tell when the battery charged, so without `charge_from_grid` the card assumes solar filled it first, the same as the energy dashboard does. If your inverter reports grid-to-battery energy (or you integrate a grid-to-battery power sensor), set `charge_from_grid` to get the real split. The power card takes the same option with a power sensor.
 
 The sensors need statistics (`state_class: total` or `total_increasing`), which is true for anything you can pick in the energy dashboard. Layout, scaling, zoom and the other options work the same as on the power card, with `max_energy` in place of `max_power` and `zero_threshold` in kWh (default 0.01).
 

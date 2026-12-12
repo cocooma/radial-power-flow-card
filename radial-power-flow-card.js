@@ -3,7 +3,7 @@
  * Home in the middle, any number of devices around it.
  * Bubble size follows the device's current power, or its energy for a period.
  */
-const RPF_VERSION = "0.3.0";
+const RPF_VERSION = "0.4.0";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -188,7 +188,9 @@ class RadialPowerFlowCard extends HTMLElement {
     const imp = Math.max(G, 0), exp = Math.max(-G, 0);
     const charge = Math.max(-B, 0), discharge = Math.max(B, 0);
     const home = c.home ? this._watts(c.home) ?? 0 : Math.max(G + B + solar, 0);
-    return { imp, exp, charge, discharge, solar, home, soc: this._soc(c.battery) };
+    const fromGrid = c.battery?.charge_from_grid;
+    const gridCharge = fromGrid ? Math.max(this._watts({ entity: fromGrid }) ?? 0, 0) : null;
+    return { imp, exp, charge, discharge, solar, home, gridCharge, soc: this._soc(c.battery) };
   }
 
   _gridLabel(s) {
@@ -240,12 +242,14 @@ class RadialPowerFlowCard extends HTMLElement {
   }
 
   // split grid / solar / battery into the individual flows
-  _flows({ imp, exp, charge, discharge, solar }) {
-    const solarToBattery = Math.min(solar, charge);
+  _flows({ imp, exp, charge, discharge, solar, gridCharge }) {
+    // without a measured grid -> battery value, assume solar charges the battery first
+    const known = gridCharge != null ? clamp(gridCharge, 0, charge) : null;
+    const solarToBattery = Math.min(solar, charge - (known ?? 0));
     const solarLeft = solar - solarToBattery;
     const solarToGrid = Math.min(solarLeft, exp);
     const solarToHome = Math.max(solarLeft - solarToGrid, 0);
-    const gridToBattery = Math.max(charge - solarToBattery, 0);
+    const gridToBattery = known ?? Math.max(charge - solarToBattery, 0);
     const batteryToGrid = Math.max(Math.min(exp - solarToGrid, discharge), 0);
     const batteryToHome = Math.max(discharge - batteryToGrid, 0);
     const gridToHome = Math.max(imp - gridToBattery, 0);
@@ -451,8 +455,14 @@ class RadialPowerFlowCard extends HTMLElement {
     const fill = el("rect", { x: -w / 2 + 7, width: w - 14, rx: 6, fill: "#9b6bff", opacity: 0.85 }, g);
     const soc = el("text", { class: "val", "text-anchor": "middle", y: -14, "font-size": 22 }, g);
     const val = el("text", { class: "val", "text-anchor": "middle", y: 12, "font-size": 13 }, g);
+    // where the charge came from: solar, grid
+    const split = [COLORS.solar, COLORS.grid].map((color) => ({
+      dot: el("circle", { cx: -25, r: 3.5, fill: color, class: "hidden" }, g),
+      txt: el("text", { x: -18, "font-size": 10.5, class: "name hidden" }, g),
+    }));
+    const tip = el("title", {}, g);
     if (entity) g.addEventListener("click", () => this._moreInfo(entity));
-    return { g, fill, soc, val };
+    return { g, fill, soc, val, split, tip };
   }
 
   _moreInfo(entityId) {
@@ -636,10 +646,24 @@ class RadialPowerFlowCard extends HTMLElement {
     if (c.battery) {
       const e = this._els.get("battery");
       const soc = src.soc;
-      const label = this._batteryLabel(src);
+      const label = this._batteryLabel(src, f);
+      const parts = label.split || [];
       e.soc.textContent = label.top;
       e.soc.setAttribute("font-size", label.topSize);
+      e.soc.setAttribute("y", parts.length ? -32 : -14);
       e.val.textContent = label.bottom;
+      e.val.setAttribute("y", parts.length ? 32 : 12);
+      e.split.forEach((p, i) => {
+        const text = parts[i];
+        p.dot.classList.toggle("hidden", text == null);
+        p.txt.classList.toggle("hidden", text == null);
+        if (text == null) return;
+        const y = -9 + i * 17;
+        p.dot.setAttribute("cy", y);
+        p.txt.setAttribute("y", y);
+        p.txt.textContent = text;
+      });
+      e.tip.textContent = label.tip || "";
       const { h } = MAIN.battery;
       const fh = (h - 14) * clamp((soc ?? 0) / 100, 0, 1);
       e.fill.setAttribute("height", fh.toFixed(1));
@@ -823,6 +847,7 @@ class RadialEnergyFlowCard extends RadialPowerFlowCard {
     add(c.grid?.export, c.grid?.use_state);
     add(c.battery?.charge, c.battery?.use_state);
     add(c.battery?.discharge, c.battery?.use_state);
+    add(c.battery?.charge_from_grid, c.battery?.use_state);
     add(c.solar?.entity, c.solar?.use_state);
     add(c.home?.entity, c.home?.use_state);
     for (const d of c.devices) if (!d.other) add(d.entity, d.use_state);
@@ -888,7 +913,8 @@ class RadialEnergyFlowCard extends RadialPowerFlowCard {
     const discharge = k(c.battery?.discharge);
     const solar = k(c.solar?.entity);
     const home = c.home ? k(c.home.entity) : Math.max(imp + solar + discharge - exp - charge, 0);
-    return { imp, exp, charge, discharge, solar, home, soc: this._soc(c.battery) };
+    const gridCharge = c.battery?.charge_from_grid ? k(c.battery.charge_from_grid) : null;
+    return { imp, exp, charge, discharge, solar, home, gridCharge, soc: this._soc(c.battery) };
   }
 
   _gridLabel(s) {
@@ -898,8 +924,14 @@ class RadialEnergyFlowCard extends RadialPowerFlowCard {
     };
   }
 
-  _batteryLabel(s) {
-    return { top: `↓ ${this._fmt(s.charge)}`, topSize: 13, bottom: `↑ ${this._fmt(s.discharge)}` };
+  _batteryLabel(s, f) {
+    const out = { top: `↓ ${this._fmt(s.charge)}`, topSize: 13, bottom: `↑ ${this._fmt(s.discharge)}` };
+    if (s.charge >= this._config.zero_threshold && (this._config.solar || s.gridCharge != null)) {
+      out.split = [this._fmt(f.solarToBattery), this._fmt(f.gridToBattery)];
+      out.tip = `Charged ${this._fmt(s.charge)}: ${this._fmt(f.solarToBattery)} from solar, ` +
+        `${this._fmt(f.gridToBattery)} from grid${s.gridCharge == null ? " (estimated)" : ""}`;
+    }
+    return out;
   }
 }
 

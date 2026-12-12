@@ -64,7 +64,7 @@
   };
   const stats = {
     "sensor.grid_import_energy": 26.4, "sensor.grid_export_energy": 2.1,
-    "sensor.battery_charge_energy": 9.6, "sensor.battery_discharge_energy": 8.1,
+    "sensor.battery_charge_energy": 9.6, "sensor.battery_discharge_energy": 8.1, "sensor.grid_to_battery_energy": 3.4,
     "sensor.solar_energy": 6.3,
   };
   for (const [id, v] of Object.entries(daily)) stats[`sensor.${id}_energy`] = v;
@@ -78,7 +78,7 @@
   energyCard.setConfig({
     title: "Daily Consumption",
     grid: { import: "sensor.grid_import_energy", export: "sensor.grid_export_energy" },
-    battery: { charge: "sensor.battery_charge_energy", discharge: "sensor.battery_discharge_energy" },
+    battery: { charge: "sensor.battery_charge_energy", discharge: "sensor.battery_discharge_energy", charge_from_grid: "sensor.grid_to_battery_energy" },
     solar: "sensor.solar_energy",
     max_energy: 10,
     show_other: true,
