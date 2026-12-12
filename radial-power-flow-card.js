@@ -3,7 +3,7 @@
  * Home in the middle, any number of devices around it.
  * Bubble size follows the device's current power, or its energy for a period.
  */
-const RPF_VERSION = "0.4.0";
+const RPF_VERSION = "0.5.0";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -124,6 +124,7 @@ class RadialPowerFlowCard extends HTMLElement {
     this._pos = new Map();   // settled layout positions (warm start)
     this._anim = new Map();  // key -> { cur, target }
     this._raf = null;
+    this._home = { ...HOME };
   }
 
   setConfig(config) {
@@ -151,8 +152,13 @@ class RadialPowerFlowCard extends HTMLElement {
       other_name: c.other_name || "Other",
       device_line_color: c.device_line_color || "home",
       spoke: c.spoke_length ?? 45,
+      show_house_sources: c.show_house_sources !== false,
       ...this._defaults(c),
     };
+    const cc = this._config;
+    // house breakdown only makes sense with more than one source
+    cc.house_sources = cc.show_house_sources && !!(cc.solar || cc.battery);
+    this._home = { ...HOME, r: cc.house_sources ? 58 : HOME.r };
     if (this._config.show_other) {
       this._config.devices.push({
         key: "other", name: this._config.other_name, color: "#9e9e9e", other: true,
@@ -281,7 +287,20 @@ class RadialPowerFlowCard extends HTMLElement {
     this._els = new Map();
 
     // main nodes
-    this._els.set("home", this._bubble("home", COLORS.home, c.home?.entity, ICONS.home));
+    const home = this._bubble("home", COLORS.home, c.home?.entity, ICONS.home);
+    if (c.house_sources) {
+      // share of each source as arcs around the house, plus a line each inside
+      home.sources = [["solar", COLORS.solar], ["grid", COLORS.grid], ["battery", COLORS.battery]]
+        .filter(([k]) => c[k])
+        .map(([key, color]) => ({
+          key,
+          arc: el("circle", { fill: "none", stroke: color, "stroke-width": 4, transform: "rotate(-90)" }, home.g),
+          dot: el("circle", { cx: -25, r: 3.5, fill: color }, home.g),
+          txt: el("text", { x: -18, "font-size": 10.5, class: "name" }, home.g),
+        }));
+      home.tip = el("title", {}, home.g);
+    }
+    this._els.set("home", home);
     if (c.grid) this._els.set("grid", this._bubble("grid", COLORS.grid, c.grid.entity ?? c.grid.import, ICONS.flash));
     if (c.solar) this._els.set("solar", this._bubble("solar", COLORS.solar, c.solar.entity));
     if (c.battery) this._els.set("battery", this._batteryEl(c.battery.entity ?? c.battery.discharge));
@@ -505,13 +524,13 @@ class RadialPowerFlowCard extends HTMLElement {
 
   _layout(items) {
     const c = this._config;
-    const fixed = [{ x: HOME.x, y: HOME.y, r: HOME.r + 4 }];
+    const fixed = [{ x: this._home.x, y: this._home.y, r: this._home.r + 4 }];
     const segs = [];
     for (const k of ["grid", "solar", "battery"]) {
       if (!c[k]) continue;
       const m = MAIN[k];
       fixed.push({ x: m.x, y: m.y, r: m.r + 4 });
-      segs.push([HOME.x, HOME.y, m.x, m.y]);
+      segs.push([this._home.x, this._home.y, m.x, m.y]);
     }
 
     // shrink everything if the bubbles can't fit
@@ -525,8 +544,8 @@ class RadialPowerFlowCard extends HTMLElement {
       let p = this._pos.get(it.key);
       if (!p) {
         const a = ((-140 + (280 * (i + 0.5)) / n) * Math.PI) / 180;
-        const d = HOME.r + c.spoke + r + (i % 2 ? 85 : 0);
-        p = { x: HOME.x + Math.cos(a) * d, y: HOME.y + Math.sin(a) * d };
+        const d = this._home.r + c.spoke + r + (i % 2 ? 85 : 0);
+        p = { x: this._home.x + Math.cos(a) * d, y: this._home.y + Math.sin(a) * d };
       }
       return { key: it.key, r, x: p.x, y: p.y };
     });
@@ -534,9 +553,9 @@ class RadialPowerFlowCard extends HTMLElement {
     for (let iter = 0; iter < 300; iter++) {
       // gentle pull toward home
       for (const a of nodes) {
-        const dx = a.x - HOME.x, dy = a.y - HOME.y;
+        const dx = a.x - this._home.x, dy = a.y - this._home.y;
         const d = Math.hypot(dx, dy) || 1e-3;
-        const k = (d - (HOME.r + a.r + c.spoke)) * 0.03;
+        const k = (d - (this._home.r + a.r + c.spoke)) * 0.03;
         a.x -= (dx / d) * k;
         a.y -= (dy / d) * k;
       }
@@ -565,7 +584,7 @@ class RadialPowerFlowCard extends HTMLElement {
       }
       // keep bubbles off other lines
       for (const a of nodes) {
-        const lines = segs.concat(nodes.filter((b) => b !== a).map((b) => [HOME.x, HOME.y, b.x, b.y]));
+        const lines = segs.concat(nodes.filter((b) => b !== a).map((b) => [this._home.x, this._home.y, b.x, b.y]));
         lines.forEach(([ax, ay, bx, by], i) => {
           const main = i < segs.length; // grid/solar/battery lines push harder
           const s = segDist(a.x, a.y, ax, ay, bx, by);
@@ -617,13 +636,17 @@ class RadialPowerFlowCard extends HTMLElement {
       if (!a) this._anim.set(key, { cur: { x, y, r }, target: { x, y, r } });
       else a.target = { x, y, r };
     };
-    target("home", HOME.x, HOME.y, HOME.r);
+    target("home", this._home.x, this._home.y, this._home.r);
     for (const k of ["grid", "solar", "battery"]) if (c[k]) target(k, MAIN[k].x, MAIN[k].y, MAIN[k].r);
     const shown = new Set();
     for (const p of placed) { target(p.key, p.x, p.y, p.r); shown.add(p.key); }
 
     // values and text
-    this._values = { home: src.home, solar: src.solar, grid: this._gridLabel(src) };
+    const f = this._flows(src);
+    this._values = {
+      home: src.home, solar: src.solar, grid: this._gridLabel(src),
+      homeSources: { solar: f.solarToHome, grid: f.gridToHome, battery: f.batteryToHome },
+    };
     for (const { d, w } of devs) {
       const e = this._els.get(d.key);
       const on = shown.has(d.key);
@@ -634,7 +657,6 @@ class RadialPowerFlowCard extends HTMLElement {
       this._setFlow(d.key, w ?? 0);
     }
 
-    const f = this._flows(src);
     this._setFlow("grid-home", f.gridToHome);
     this._setFlow("battery-home", f.batteryToHome);
     this._setFlow("grid-battery", f.gridToBattery - f.batteryToGrid);
@@ -719,9 +741,10 @@ class RadialPowerFlowCard extends HTMLElement {
 
     // home
     const h = this._els.get("home");
-    h.g.setAttribute("transform", `translate(${HOME.x},${HOME.y})`);
-    h.circle.setAttribute("r", HOME.r);
-    this._setBubbleText(h, this._fmt(home), "House", HOME.r, 18);
+    h.g.setAttribute("transform", `translate(${this._home.x},${this._home.y})`);
+    h.circle.setAttribute("r", this._home.r);
+    if (h.sources) this._drawHouseSources(h, home, this._values.homeSources);
+    else this._setBubbleText(h, this._fmt(home), "House", this._home.r, 18);
 
     if (c.grid) {
       const e = this._els.get("grid"), m = MAIN.grid;
@@ -747,16 +770,50 @@ class RadialPowerFlowCard extends HTMLElement {
       e.g.setAttribute("transform", `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})`);
       e.circle.setAttribute("r", p.r.toFixed(1));
       if (e.text) this._setBubbleText(e, e.text.value, e.text.name, p.r);
-      this._placeLink(d.key, HOME, p);
+      this._placeLink(d.key, this._home, p);
     }
 
-    const pt = (k) => (k === "home" ? HOME : MAIN[k]);
+    const pt = (k) => (k === "home" ? this._home : MAIN[k]);
     for (const key of ["grid-home", "battery-home", "grid-battery", "solar-home", "solar-battery", "solar-grid"]) {
       if (!this._links.has(key)) continue;
       const [from, to] = key.split("-");
       // solar -> battery would run straight through the grid bubble, so bend it out left
       this._placeLink(key, pt(from), pt(to), key === "solar-battery" && c.grid ? 110 : 0);
     }
+  }
+
+  _drawHouseSources(h, total, by) {
+    const r = this._home.r;
+    const icon = 16, vs = 18, ls = 14;
+    const n = h.sources.length;
+    let y = -(icon + 2 + vs + 4 + n * ls) / 2;
+    h.icon.setAttribute("transform", `translate(${-icon / 2},${y}) scale(${icon / 24})`);
+    y += icon + 2;
+    h.val.setAttribute("font-size", vs);
+    h.val.setAttribute("y", (y + vs / 2).toFixed(1));
+    h.val.textContent = this._fmt(total);
+    h.name.textContent = "";
+    h.nameKey = "";
+    y += vs + 4;
+
+    const sum = h.sources.reduce((acc, s) => acc + Math.max(by[s.key] || 0, 0), 0);
+    const circ = 2 * Math.PI * r;
+    let start = 0;
+    const tip = [];
+    h.sources.forEach((s, i) => {
+      const v = Math.max(by[s.key] || 0, 0);
+      const ly = y + ls / 2 + i * ls;
+      s.dot.setAttribute("cy", ly.toFixed(1));
+      s.txt.setAttribute("y", ly.toFixed(1));
+      s.txt.textContent = this._fmt(v);
+      const len = sum > 0 ? (circ * v) / sum : 0;
+      s.arc.setAttribute("r", r);
+      s.arc.setAttribute("stroke-dasharray", `${len.toFixed(1)} ${(circ - len).toFixed(1)}`);
+      s.arc.setAttribute("stroke-dashoffset", (-start).toFixed(1));
+      start += len;
+      tip.push(`${this._fmt(v)} from ${s.key}`);
+    });
+    h.tip.textContent = `House ${this._fmt(total)}: ${tip.join(", ")}`;
   }
 
   // bend > 0 curves the line to the left of a -> b

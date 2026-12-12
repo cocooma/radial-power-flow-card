@@ -57,10 +57,13 @@ Any sensor can take `invert: true` if its sign is the other way round. kW sensor
 | `show_other` / `other_name` | false / Other | untracked consumption bubble |
 | `device_line_color` | `home` | `home` or `device` |
 | `spoke_length` | 45 | preferred gap between home and devices |
+| `show_house_sources` | true | split the house bubble into solar / grid / battery (needs solar or battery) |
 | `zoom` | true | pinch / Ctrl+scroll to zoom, drag to pan, double-click to reset |
 | `max_zoom` | 4 | |
 
 Clicking a bubble opens more-info for its entity.
+
+With solar or a battery configured, the house bubble shows where its power comes from: a line each for solar (orange), grid (blue) and battery (green), and a ring around it with each source's share. Hover it for the numbers.
 
 ## Energy card
 
