@@ -1,9 +1,9 @@
 /*
- * Radial Power Flow Card
+ * Radial Power Flow Card / Radial Energy Flow Card
  * Home in the middle, any number of devices around it.
- * Bubble size follows the device's current power.
+ * Bubble size follows the device's current power, or its energy for a period.
  */
-const RPF_VERSION = "0.2.0";
+const RPF_VERSION = "0.3.0";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -79,6 +79,13 @@ const fmt = (w) => {
   return a < 1000 ? `${Math.round(a)} W` : `${(a / 1000).toFixed(1)} kW`;
 };
 
+const fmtEnergy = (kwh) => {
+  if (kwh == null) return "—";
+  const a = Math.abs(kwh);
+  if (a < 1) return `${Math.round(a * 1000)} Wh`;
+  return a < 100 ? `${a.toFixed(1)} kWh` : `${Math.round(a)} kWh`;
+};
+
 // accepts "sensor.x" or { entity: "sensor.x", ... }
 const norm = (c) => (!c ? null : typeof c === "string" ? { entity: c } : { ...c });
 
@@ -136,16 +143,15 @@ class RadialPowerFlowCard extends HTMLElement {
       }),
       min_radius: c.min_radius ?? 28,
       max_radius: c.max_radius ?? 60,
-      max_power: c.max_power ?? 3000,
       scale: c.scale || "sqrt",
       hide_zero: !!c.hide_zero,
-      zero_threshold: c.zero_threshold ?? 1,
       show_other: !!c.show_other,
       zoom: c.zoom !== false,
       max_zoom: c.max_zoom ?? 4,
       other_name: c.other_name || "Other",
       device_line_color: c.device_line_color || "home",
       spoke: c.spoke_length ?? 45,
+      ...this._defaults(c),
     };
     if (this._config.show_other) {
       this._config.devices.push({
@@ -161,6 +167,42 @@ class RadialPowerFlowCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._config) this._update();
+  }
+
+  // what differs between the power and energy cards
+  _defaults(c) {
+    return { max_value: c.max_power ?? 3000, zero_threshold: c.zero_threshold ?? 1 };
+  }
+
+  _fmt(v) { return fmt(v); }
+
+  _speedValue(v) { return v; }
+
+  _deviceValue(d) { return this._watts(d); }
+
+  _sources() {
+    const c = this._config;
+    const G = this._watts(c.grid) ?? 0;
+    const B = this._watts(c.battery) ?? 0;
+    const solar = Math.max(this._watts(c.solar) ?? 0, 0);
+    const imp = Math.max(G, 0), exp = Math.max(-G, 0);
+    const charge = Math.max(-B, 0), discharge = Math.max(B, 0);
+    const home = c.home ? this._watts(c.home) ?? 0 : Math.max(G + B + solar, 0);
+    return { imp, exp, charge, discharge, solar, home, soc: this._soc(c.battery) };
+  }
+
+  _gridLabel(s) {
+    const net = s.imp - s.exp;
+    return { value: (net > 0 ? "→ " : net < 0 ? "← " : "") + this._fmt(net), name: "Grid" };
+  }
+
+  _batteryLabel(s) {
+    const net = s.discharge - s.charge;
+    return {
+      top: s.soc == null ? "" : `${Math.round(s.soc)}%`,
+      topSize: 22,
+      bottom: net === 0 ? this._fmt(0) : `${net < 0 ? "↓" : "↑"} ${this._fmt(net)}`,
+    };
   }
 
   getCardSize() { return 8; }
@@ -187,7 +229,7 @@ class RadialPowerFlowCard extends HTMLElement {
   }
 
   _radius(p) {
-    const { min_radius: lo, max_radius: hi, max_power: m, scale } = this._config;
+    const { min_radius: lo, max_radius: hi, max_value: m, scale } = this._config;
     const f = clamp(Math.max(p || 0, 0) / m, 0, 1);
     const t =
       scale === "linear" ? f :
@@ -198,16 +240,14 @@ class RadialPowerFlowCard extends HTMLElement {
   }
 
   // split grid / solar / battery into the individual flows
-  _flows(G, B, S, home) {
-    const charge = Math.max(-B, 0), discharge = Math.max(B, 0);
-    const imp = Math.max(G, 0);
-    const solarToBattery = Math.min(S, charge);
-    const solarLeft = S - solarToBattery;
-    const solarToHome = Math.min(solarLeft, home);
-    const solarToGrid = Math.max(solarLeft - solarToHome, 0);
+  _flows({ imp, exp, charge, discharge, solar }) {
+    const solarToBattery = Math.min(solar, charge);
+    const solarLeft = solar - solarToBattery;
+    const solarToGrid = Math.min(solarLeft, exp);
+    const solarToHome = Math.max(solarLeft - solarToGrid, 0);
     const gridToBattery = Math.max(charge - solarToBattery, 0);
-    const batteryToHome = Math.min(discharge, Math.max(home - solarToHome, 0));
-    const batteryToGrid = Math.max(discharge - batteryToHome, 0);
+    const batteryToGrid = Math.max(Math.min(exp - solarToGrid, discharge), 0);
+    const batteryToHome = Math.max(discharge - batteryToGrid, 0);
     const gridToHome = Math.max(imp - gridToBattery, 0);
     return { solarToBattery, solarToHome, solarToGrid, gridToBattery, batteryToHome, batteryToGrid, gridToHome };
   }
@@ -238,9 +278,9 @@ class RadialPowerFlowCard extends HTMLElement {
 
     // main nodes
     this._els.set("home", this._bubble("home", COLORS.home, c.home?.entity, ICONS.home));
-    if (c.grid) this._els.set("grid", this._bubble("grid", COLORS.grid, c.grid.entity, ICONS.flash));
+    if (c.grid) this._els.set("grid", this._bubble("grid", COLORS.grid, c.grid.entity ?? c.grid.import, ICONS.flash));
     if (c.solar) this._els.set("solar", this._bubble("solar", COLORS.solar, c.solar.entity));
-    if (c.battery) this._els.set("battery", this._batteryEl(c.battery.entity));
+    if (c.battery) this._els.set("battery", this._batteryEl(c.battery.entity ?? c.battery.discharge));
 
     // main links
     if (c.grid) this._link("grid-home", COLORS.grid);
@@ -382,8 +422,8 @@ class RadialPowerFlowCard extends HTMLElement {
 
   _link(key, color) {
     const g = el("g", {}, this._linesLayer);
-    const line = el("line", { class: "line", stroke: color }, g);
-    const flow = el("line", { class: "flow idle", stroke: color }, g);
+    const line = el("path", { class: "line", stroke: color, fill: "none" }, g);
+    const flow = el("path", { class: "flow idle", stroke: color, fill: "none" }, g);
     flow.style.setProperty("--c", color);
     this._links.set(key, { g, line, flow });
   }
@@ -424,7 +464,7 @@ class RadialPowerFlowCard extends HTMLElement {
   _setBubbleText(e, value, name, r, iconSize = 0) {
     const vs = clamp(r * 0.36, 9, 20);
     const ns = clamp(r * 0.25, 7, 12);
-    const lines = name ? wrap(name, r * 1.55, ns) : [];
+    const lines = Array.isArray(name) ? name : name ? wrap(name, r * 1.55, ns) : [];
     const iconH = iconSize ? iconSize + 2 : 0;
     const block = iconH + vs + (lines.length ? 3 + lines.length * ns * 1.1 : 0);
     let y = -block / 2;
@@ -516,17 +556,18 @@ class RadialPowerFlowCard extends HTMLElement {
       // keep bubbles off other lines
       for (const a of nodes) {
         const lines = segs.concat(nodes.filter((b) => b !== a).map((b) => [HOME.x, HOME.y, b.x, b.y]));
-        for (const [ax, ay, bx, by] of lines) {
+        lines.forEach(([ax, ay, bx, by], i) => {
+          const main = i < segs.length; // grid/solar/battery lines push harder
           const s = segDist(a.x, a.y, ax, ay, bx, by);
-          const min = a.r + 5;
-          if (s.d >= min || s.t >= 1) continue;
+          const min = a.r + (main ? 8 : 5);
+          if (s.d >= min || s.t >= 1) return;
           let dx = a.x - s.cx, dy = a.y - s.cy;
           let d = s.d;
           if (d < 1e-3) { dx = -(by - ay); dy = bx - ax; d = Math.hypot(dx, dy) || 1; }
-          const push = (min - d) * 0.5;
+          const push = (min - d) * (main ? 1 : 0.5);
           a.x += (dx / d) * push;
           a.y += (dy / d) * push;
-        }
+        });
       }
       for (const a of nodes) {
         a.x = clamp(a.x, a.r + 4, VB_W - a.r - 4);
@@ -544,21 +585,18 @@ class RadialPowerFlowCard extends HTMLElement {
     if (!this._built) this._build();
     const c = this._config;
 
-    const G = this._watts(c.grid) ?? 0;
-    const B = this._watts(c.battery) ?? 0;
-    const S = Math.max(this._watts(c.solar) ?? 0, 0);
-    const homeW = c.home ? this._watts(c.home) ?? 0 : Math.max(G + B + S, 0);
+    const src = this._sources();
 
     // device values
     let tracked = 0;
     const devs = c.devices.map((d) => {
       if (d.other) return { d, w: null };
-      const w = this._watts(d);
+      const w = this._deviceValue(d);
       if (w != null) tracked += Math.max(w, 0);
       return { d, w };
     });
     const other = devs.find((x) => x.d.other);
-    if (other) other.w = Math.max(homeW - tracked, 0);
+    if (other) other.w = Math.max(src.home - tracked, 0);
 
     const visible = devs.filter(({ w }) => !(c.hide_zero && (w ?? 0) < c.zero_threshold));
     const placed = this._layout(visible.map(({ d, w }) => ({ key: d.key, r: this._radius(w) })));
@@ -575,18 +613,18 @@ class RadialPowerFlowCard extends HTMLElement {
     for (const p of placed) { target(p.key, p.x, p.y, p.r); shown.add(p.key); }
 
     // values and text
-    this._values = { homeW, G, B, S };
+    this._values = { home: src.home, solar: src.solar, grid: this._gridLabel(src) };
     for (const { d, w } of devs) {
       const e = this._els.get(d.key);
       const on = shown.has(d.key);
       e.g.classList.toggle("hidden", !on);
       this._links.get(d.key).g.classList.toggle("hidden", !on);
       e.g.classList.toggle("unavailable", w == null);
-      e.text = { value: fmt(w), name: d.name || this._friendly(d.entity) };
+      e.text = { value: this._fmt(w), name: d.name || this._friendly(d.entity) };
       this._setFlow(d.key, w ?? 0);
     }
 
-    const f = this._flows(G, B, S, homeW);
+    const f = this._flows(src);
     this._setFlow("grid-home", f.gridToHome);
     this._setFlow("battery-home", f.batteryToHome);
     this._setFlow("grid-battery", f.gridToBattery - f.batteryToGrid);
@@ -597,9 +635,11 @@ class RadialPowerFlowCard extends HTMLElement {
     // battery state
     if (c.battery) {
       const e = this._els.get("battery");
-      const soc = this._soc(c.battery);
-      e.soc.textContent = soc == null ? "" : `${Math.round(soc)}%`;
-      e.val.textContent = B === 0 ? fmt(0) : `${B < 0 ? "↓" : "↑"} ${fmt(B)}`;
+      const soc = src.soc;
+      const label = this._batteryLabel(src);
+      e.soc.textContent = label.top;
+      e.soc.setAttribute("font-size", label.topSize);
+      e.val.textContent = label.bottom;
       const { h } = MAIN.battery;
       const fh = (h - 14) * clamp((soc ?? 0) / 100, 0, 1);
       e.fill.setAttribute("height", fh.toFixed(1));
@@ -619,13 +659,13 @@ class RadialPowerFlowCard extends HTMLElement {
     const l = this._links.get(key);
     if (!l) return;
     const a = Math.abs(w);
-    const on = a >= (this._config.zero_threshold || 1);
+    const on = a > 0 && a >= this._config.zero_threshold;
     l.line.classList.toggle("idle", !on);
     l.flow.classList.toggle("idle", !on);
     l.reverse = w < 0;
     if (on) {
       // ~80 units/s at 10 W up to ~400 units/s at 10 kW
-      const dur = clamp(2.4 - Math.log10(a) * 0.45, 0.4, 2.2);
+      const dur = clamp(2.4 - Math.log10(Math.max(this._speedValue(a), 1)) * 0.45, 0.4, 2.2);
       l.flow.style.animationDuration = `${dur.toFixed(2)}s`;
     }
   }
@@ -651,26 +691,25 @@ class RadialPowerFlowCard extends HTMLElement {
   _draw() {
     const c = this._config;
     const cur = (k) => this._anim.get(k)?.cur;
-    const { homeW, G, S } = this._values;
+    const { home, solar, grid } = this._values;
 
     // home
     const h = this._els.get("home");
     h.g.setAttribute("transform", `translate(${HOME.x},${HOME.y})`);
     h.circle.setAttribute("r", HOME.r);
-    this._setBubbleText(h, fmt(homeW), "House", HOME.r, 18);
+    this._setBubbleText(h, this._fmt(home), "House", HOME.r, 18);
 
     if (c.grid) {
       const e = this._els.get("grid"), m = MAIN.grid;
       e.g.setAttribute("transform", `translate(${m.x},${m.y})`);
       e.circle.setAttribute("r", m.r);
-      const arrow = G > 0 ? "→ " : G < 0 ? "← " : "";
-      this._setBubbleText(e, arrow + fmt(G), "Grid", m.r, 16);
+      this._setBubbleText(e, grid.value, grid.name, m.r, 16);
     }
     if (c.solar) {
       const e = this._els.get("solar"), m = MAIN.solar;
       e.g.setAttribute("transform", `translate(${m.x},${m.y})`);
       e.circle.setAttribute("r", m.r);
-      this._setBubbleText(e, fmt(S), "Solar", m.r);
+      this._setBubbleText(e, this._fmt(solar), "Solar", m.r);
     }
     if (c.battery) {
       const m = MAIN.battery;
@@ -691,31 +730,189 @@ class RadialPowerFlowCard extends HTMLElement {
     for (const key of ["grid-home", "battery-home", "grid-battery", "solar-home", "solar-battery", "solar-grid"]) {
       if (!this._links.has(key)) continue;
       const [from, to] = key.split("-");
-      this._placeLink(key, pt(from), pt(to));
+      // solar -> battery would run straight through the grid bubble, so bend it out left
+      this._placeLink(key, pt(from), pt(to), key === "solar-battery" && c.grid ? 110 : 0);
     }
   }
 
-  _placeLink(key, a, b) {
+  // bend > 0 curves the line to the left of a -> b
+  _placeLink(key, a, b, bend = 0) {
     const l = this._links.get(key);
     if (!l) return;
     const [s, t] = l.reverse ? [b, a] : [a, b];
-    for (const line of [l.line, l.flow]) {
-      line.setAttribute("x1", s.x.toFixed(1));
-      line.setAttribute("y1", s.y.toFixed(1));
-      line.setAttribute("x2", t.x.toFixed(1));
-      line.setAttribute("y2", t.y.toFixed(1));
+    let d = `M${s.x.toFixed(1)},${s.y.toFixed(1)} `;
+    if (bend) {
+      const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const cx = (a.x + b.x) / 2 + ((b.y - a.y) / len) * bend;
+      const cy = (a.y + b.y) / 2 - ((b.x - a.x) / len) * bend;
+      d += `Q${cx.toFixed(1)},${cy.toFixed(1)} `;
+    } else {
+      d += "L";
     }
+    d += `${t.x.toFixed(1)},${t.y.toFixed(1)}`;
+    l.line.setAttribute("d", d);
+    l.flow.setAttribute("d", d);
   }
 }
 
-if (!customElements.get("radial-power-flow-card")) {
-  customElements.define("radial-power-flow-card", RadialPowerFlowCard);
-  window.customCards = window.customCards || [];
-  window.customCards.push({
-    type: "radial-power-flow-card",
-    name: "Radial Power Flow Card",
-    description: "Home in the middle, every device around it, bubbles sized by power.",
-  });
-  console.info(`%c RADIAL-POWER-FLOW-CARD %c v${RPF_VERSION} `,
-    "background:#4f7cff;color:#fff", "background:#222;color:#fff");
+// statistics periods for the energy card
+const PERIODS = {
+  today: { period: "day" },
+  yesterday: { period: "day", offset: -1 },
+  this_week: { period: "week" },
+  last_week: { period: "week", offset: -1 },
+  this_month: { period: "month" },
+  last_month: { period: "month", offset: -1 },
+  this_year: { period: "year" },
+};
+
+// Same card, but kWh over a period, from Home Assistant's long-term statistics.
+class RadialEnergyFlowCard extends RadialPowerFlowCard {
+  static getStubConfig() {
+    return { title: "Daily Consumption", grid: { import: "", export: "" }, devices: [] };
+  }
+
+  _defaults(c) {
+    if (c.period && !PERIODS[c.period]) {
+      throw new Error(`period must be one of: ${Object.keys(PERIODS).join(", ")}`);
+    }
+    return {
+      max_value: c.max_energy ?? 10,
+      zero_threshold: c.zero_threshold ?? 0.01,
+      period: c.period || "today",
+      refresh: Math.max(c.refresh_interval ?? 60, 10) * 1000,
+    };
+  }
+
+  setConfig(config) {
+    this._stats = new Map();
+    this._fetched = false;
+    super.setConfig(config);
+    this._restartTimer();
+    if (this._hass) this._fetch();
+  }
+
+  set hass(hass) {
+    super.hass = hass;
+    if (!this._fetched && this._config) this._fetch();
+  }
+
+  connectedCallback() {
+    this._restartTimer();
+    if (this._hass && this._config) this._fetch();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._timer = null;
+  }
+
+  _restartTimer() {
+    clearInterval(this._timer);
+    if (this.isConnected && this._config) {
+      this._timer = setInterval(() => this._fetch(), this._config.refresh);
+    }
+  }
+
+  // every energy sensor the card reads, with whether to use its state as-is
+  _energyIds() {
+    const c = this._config;
+    const ids = new Map();
+    const add = (id, useState) => { if (id) ids.set(id, !!useState); };
+    add(c.grid?.import ?? c.grid?.entity, c.grid?.use_state);
+    add(c.grid?.export, c.grid?.use_state);
+    add(c.battery?.charge, c.battery?.use_state);
+    add(c.battery?.discharge, c.battery?.use_state);
+    add(c.solar?.entity, c.solar?.use_state);
+    add(c.home?.entity, c.home?.use_state);
+    for (const d of c.devices) if (!d.other) add(d.entity, d.use_state);
+    return ids;
+  }
+
+  _stateKwh(id) {
+    const s = this._hass.states[id];
+    let v = parseFloat(s?.state);
+    if (!Number.isFinite(v)) return null;
+    const unit = String(s.attributes?.unit_of_measurement || "kWh").toLowerCase();
+    if (unit === "wh") v /= 1000;
+    else if (unit === "mwh") v *= 1000;
+    return v;
+  }
+
+  async _fetch() {
+    if (!this._hass || !this._config || this._fetching) return;
+    this._fetching = true;
+    this._fetched = true;
+    const calendar = PERIODS[this._config.period];
+    try {
+      const results = await Promise.all([...this._energyIds()].map(async ([id, useState]) => {
+        if (useState) return [id, this._stateKwh(id)];
+        try {
+          const r = await this._hass.callWS({
+            type: "recorder/statistic_during_period",
+            statistic_id: id,
+            calendar,
+            types: ["change"],
+            units: { energy: "kWh" },
+          });
+          return [id, r?.change ?? null];
+        } catch (err) {
+          return [id, null];
+        }
+      }));
+      this._stats = new Map(results);
+    } finally {
+      this._fetching = false;
+    }
+    this._update();
+  }
+
+  _kwh(id) {
+    const v = id ? this._stats.get(id) : null;
+    return v == null ? null : v;
+  }
+
+  _fmt(v) { return fmtEnergy(v); }
+
+  // treat 1 kWh like 1 kW for dot speed
+  _speedValue(v) { return v * 1000; }
+
+  _deviceValue(d) { return this._kwh(d.entity); }
+
+  _sources() {
+    const c = this._config;
+    const k = (id) => Math.max(this._kwh(id) ?? 0, 0);
+    const imp = k(c.grid?.import ?? c.grid?.entity);
+    const exp = k(c.grid?.export);
+    const charge = k(c.battery?.charge);
+    const discharge = k(c.battery?.discharge);
+    const solar = k(c.solar?.entity);
+    const home = c.home ? k(c.home.entity) : Math.max(imp + solar + discharge - exp - charge, 0);
+    return { imp, exp, charge, discharge, solar, home, soc: this._soc(c.battery) };
+  }
+
+  _gridLabel(s) {
+    return {
+      value: `→ ${this._fmt(s.imp)}`,
+      name: s.exp >= this._config.zero_threshold ? [`← ${this._fmt(s.exp)}`, "Grid"] : "Grid",
+    };
+  }
+
+  _batteryLabel(s) {
+    return { top: `↓ ${this._fmt(s.charge)}`, topSize: 13, bottom: `↑ ${this._fmt(s.discharge)}` };
+  }
 }
+
+const register = (type, cls, name, description) => {
+  if (customElements.get(type)) return;
+  customElements.define(type, cls);
+  window.customCards = window.customCards || [];
+  window.customCards.push({ type, name, description });
+};
+
+register("radial-power-flow-card", RadialPowerFlowCard, "Radial Power Flow Card",
+  "Home in the middle, every device around it, bubbles sized by power.");
+register("radial-energy-flow-card", RadialEnergyFlowCard, "Radial Energy Flow Card",
+  "Same radial layout, bubbles sized by energy used today (or another period).");
+console.info(`%c RADIAL-POWER-FLOW-CARD %c v${RPF_VERSION} `,
+  "background:#4f7cff;color:#fff", "background:#222;color:#fff");

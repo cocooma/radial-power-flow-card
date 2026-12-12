@@ -15,6 +15,8 @@
   <label><input type="checkbox" id="live" checked> randomise values every 3 s</label>
 </div>
 <div id="host"></div>
+<div style="height:16px"></div>
+<div id="host2"></div>
 <script src="radial-power-flow-card.js"></script>
 <script>
   const devices = [
@@ -53,7 +55,42 @@
     devices: devices.map(([id, name]) => ({ entity: `sensor.${id}_power`, name })),
   });
   document.getElementById("host").appendChild(card);
-  const push = () => { card.hass = { states: JSON.parse(JSON.stringify(states)) }; };
+  // daily kWh the mock statistics API hands back to the energy card
+  const daily = {
+    kitchen_tv: 0.8, washing_machine: 0.9, dishwasher: 1.2, tumble_drier: 2.5, oven: 1.8,
+    small_dishwasher: 0.4, garage_fridges: 2.4, garage_booster: 0.14, american_fridge: 1.1,
+    snug_socket: 0.05, workshop: 0.6, ha_sensors: 0.7, kitchen_high: 0.12, lounge_booster: 0.2,
+    immersion: 4.2, lucy_bed: 0.03, terry_charger: 9.5,
+  };
+  const stats = {
+    "sensor.grid_import_energy": 26.4, "sensor.grid_export_energy": 2.1,
+    "sensor.battery_charge_energy": 9.6, "sensor.battery_discharge_energy": 8.1,
+    "sensor.solar_energy": 6.3,
+  };
+  for (const [id, v] of Object.entries(daily)) stats[`sensor.${id}_energy`] = v;
+  const callWS = async (msg) => {
+    if (msg.type !== "recorder/statistic_during_period") throw new Error("unknown");
+    const v = stats[msg.statistic_id];
+    return v == null ? {} : { change: v };
+  };
+
+  const energyCard = document.createElement("radial-energy-flow-card");
+  energyCard.setConfig({
+    title: "Daily Consumption",
+    grid: { import: "sensor.grid_import_energy", export: "sensor.grid_export_energy" },
+    battery: { charge: "sensor.battery_charge_energy", discharge: "sensor.battery_discharge_energy" },
+    solar: "sensor.solar_energy",
+    max_energy: 10,
+    show_other: true,
+    devices: devices.map(([id, name]) => ({ entity: `sensor.${id}_energy`, name })),
+  });
+  document.getElementById("host2").appendChild(energyCard);
+
+  const push = () => {
+    const hass = { states: JSON.parse(JSON.stringify(states)), callWS };
+    card.hass = hass;
+    energyCard.hass = hass;
+  };
   push();
 
   const big = { oven: 2400, washing_machine: 1900, dishwasher: 1800, tumble_drier: 2200, immersion: 3000, terry_charger: 2300, workshop: 900 };

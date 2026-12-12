@@ -4,9 +4,9 @@
 [![Validate](https://github.com/cocooma/radial-power-flow-card/actions/workflows/validate.yml/badge.svg)](https://github.com/cocooma/radial-power-flow-card/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/cocooma/radial-power-flow-card)](https://github.com/cocooma/radial-power-flow-card/releases)
 
-Home Assistant card that puts the house in the middle and every power-monitored device around it. Bubble size follows each device's current power, and the layout reshuffles smoothly when something big switches on.
+Home Assistant cards that put the house in the middle and every device around it. Bubble size follows each device's current power (`radial-power-flow-card`) or its energy use today (`radial-energy-flow-card`), and the layout reshuffles smoothly when something big switches on.
 
-No build step, a single JS file.
+No build step, a single JS file with both cards.
 
 ![Radial Power Flow Card](docs/screenshot.png)
 
@@ -61,6 +61,33 @@ Any sensor can take `invert: true` if its sign is the other way round. kW sensor
 | `max_zoom` | 4 | |
 
 Clicking a bubble opens more-info for its entity.
+
+## Energy card
+
+Same look, but kWh for a period instead of live watts. Values come from Home Assistant's long-term statistics (the same data as the energy dashboard), so point it at your normal cumulative energy sensors; no utility meters needed. Refreshes every minute.
+
+```yaml
+type: custom:radial-energy-flow-card
+title: Daily Consumption
+period: today                        # yesterday, this_week, last_week, this_month, last_month, this_year
+grid:
+  import: sensor.grid_import_energy
+  export: sensor.grid_export_energy
+battery:
+  charge: sensor.battery_charge_energy
+  discharge: sensor.battery_discharge_energy
+solar: sensor.solar_energy
+# home: sensor.house_energy          # optional, otherwise worked out from the above
+max_energy: 10                       # kWh where a bubble reaches max size
+show_other: true
+devices:
+  - entity: sensor.dishwasher_energy
+    name: Dishwasher
+  - entity: sensor.towel_rail_energy_today
+    use_state: true                  # sensor already resets daily, read it as-is
+```
+
+The sensors need statistics (`state_class: total` or `total_increasing`), which is true for anything you can pick in the energy dashboard. Layout, scaling, zoom and the other options work the same as on the power card, with `max_energy` in place of `max_power` and `zero_threshold` in kWh (default 0.01).
 
 ## Zoom
 

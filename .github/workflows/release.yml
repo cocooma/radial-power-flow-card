@@ -17,6 +17,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      # checkout turns annotated tags into lightweight ones, fetch them again
+      - name: Fetch tags
+        run: git fetch --force --tags
+
       # stamp the tag into the card so the console banner matches the release
       - name: Set version from tag
         run: |
