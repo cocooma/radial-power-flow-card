@@ -3,7 +3,7 @@
  * Home in the middle, any number of devices around it.
  * Bubble size follows the device's current power, or its energy for a period.
  */
-const RPF_VERSION = "0.6.0";
+const RPF_VERSION = "0.6.1";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -103,15 +103,25 @@ const flattenDevices = (list) => {
 // accepts "sensor.x" or { entity: "sensor.x", ... }
 const norm = (c) => (!c ? null : typeof c === "string" ? { entity: c } : { ...c });
 
-// greedy word wrap, max 4 lines
+// greedy word wrap, max 4 lines; long names can break after / - _
 const wrap = (text, maxW, size) => {
   const maxChars = Math.max(4, Math.floor(maxW / (size * 0.56)));
+  const tokens = [];
+  for (const word of String(text).split(/\s+/).filter(Boolean)) {
+    const parts = word.split(/(?<=[/_-])/);
+    parts.forEach((part, i) => {
+      // still too long: hard split
+      for (let j = 0; j < part.length; j += maxChars) {
+        tokens.push({ t: part.slice(j, j + maxChars), glue: i > 0 || j > 0 });
+      }
+    });
+  }
   const lines = [];
   let cur = "";
-  for (const word of String(text).split(/\s+/)) {
-    if (!cur) cur = word;
-    else if ((cur + " " + word).length <= maxChars) cur += " " + word;
-    else { lines.push(cur); cur = word; }
+  for (const { t, glue } of tokens) {
+    const next = cur ? cur + (glue ? "" : " ") + t : t;
+    if (!cur || next.length <= maxChars) cur = next;
+    else { lines.push(cur); cur = t; }
   }
   if (cur) lines.push(cur);
   if (lines.length > 4) { lines.length = 4; lines[3] += "…"; }
