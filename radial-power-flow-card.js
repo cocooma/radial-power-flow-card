@@ -3,7 +3,7 @@
  * Home in the middle, any number of devices around it.
  * Bubble size follows the device's current power, or its energy for a period.
  */
-const RPF_VERSION = "0.5.0";
+const RPF_VERSION = "0.6.0";
 
 const VB_W = 540;
 const VB_H = 560;
@@ -86,6 +86,20 @@ const fmtEnergy = (kwh) => {
   return a < 100 ? `${a.toFixed(1)} kWh` : `${Math.round(a)} kWh`;
 };
 
+// nested `children` become flat entries pointing at their parent
+const flattenDevices = (list) => {
+  const out = [];
+  let colour = 0;
+  const walk = (items, parent, prefix) => items.forEach((d, i) => {
+    const { children, ...n } = norm(d);
+    const key = `${prefix}${i}`;
+    out.push({ ...n, key, parent, color: n.color || PALETTE[colour++ % PALETTE.length] });
+    if (Array.isArray(children)) walk(children, key, `${key}_`);
+  });
+  walk(list, null, "d");
+  return out;
+};
+
 // accepts "sensor.x" or { entity: "sensor.x", ... }
 const norm = (c) => (!c ? null : typeof c === "string" ? { entity: c } : { ...c });
 
@@ -138,10 +152,7 @@ class RadialPowerFlowCard extends HTMLElement {
       battery: norm(c.battery),
       solar: norm(c.solar),
       home: norm(c.home),
-      devices: c.devices.map((d, i) => {
-        const n = norm(d);
-        return { ...n, key: `d${i}`, color: n.color || PALETTE[i % PALETTE.length] };
-      }),
+      devices: flattenDevices(c.devices),
       min_radius: c.min_radius ?? 28,
       max_radius: c.max_radius ?? 60,
       scale: c.scale || "sqrt",
@@ -539,23 +550,43 @@ class RadialPowerFlowCard extends HTMLElement {
     const shrink = need > avail ? Math.sqrt(avail / need) : 1;
 
     const n = items.length;
-    const nodes = items.map((it, i) => {
+    const top = items.filter((it) => !it.parent).length;
+    const byKey = new Map();
+    const kids = new Map();
+    let ti = 0;
+    const nodes = items.map((it) => {
       const r = it.r * shrink;
       let p = this._pos.get(it.key);
-      if (!p) {
-        const a = ((-140 + (280 * (i + 0.5)) / n) * Math.PI) / 180;
-        const d = this._home.r + c.spoke + r + (i % 2 ? 85 : 0);
+      const parent = it.parent ? byKey.get(it.parent) : null;
+      if (!p && parent) {
+        // start just beyond the parent, fanning out if it has several children
+        const k = kids.get(parent.key) || 0;
+        kids.set(parent.key, k + 1);
+        const base = Math.atan2(parent.y - this._home.y, parent.x - this._home.x);
+        const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.6;
+        const d = parent.r + r + c.spoke * 0.9;
+        p = { x: parent.x + Math.cos(a) * d, y: parent.y + Math.sin(a) * d };
+      } else if (!p) {
+        const a = ((-140 + (280 * (ti + 0.5)) / top) * Math.PI) / 180;
+        const d = this._home.r + c.spoke + r + (ti % 2 ? 85 : 0);
         p = { x: this._home.x + Math.cos(a) * d, y: this._home.y + Math.sin(a) * d };
       }
-      return { key: it.key, r, x: p.x, y: p.y };
+      if (!it.parent) ti++;
+      const node = { key: it.key, r, x: p.x, y: p.y, parent };
+      byKey.set(it.key, node);
+      return node;
     });
+    const home = { x: this._home.x, y: this._home.y, r: this._home.r };
+    const anchor = (a) => a.parent || home;
 
     for (let iter = 0; iter < 300; iter++) {
-      // gentle pull toward home
+      // gentle pull toward home, or toward the parent for children
       for (const a of nodes) {
-        const dx = a.x - this._home.x, dy = a.y - this._home.y;
+        const h = anchor(a);
+        const dx = a.x - h.x, dy = a.y - h.y;
         const d = Math.hypot(dx, dy) || 1e-3;
-        const k = (d - (this._home.r + a.r + c.spoke)) * 0.03;
+        const gap = a.parent ? c.spoke * 0.9 : c.spoke;
+        const k = (d - (h.r + a.r + gap)) * (a.parent ? 0.06 : 0.03);
         a.x -= (dx / d) * k;
         a.y -= (dy / d) * k;
       }
@@ -584,7 +615,9 @@ class RadialPowerFlowCard extends HTMLElement {
       }
       // keep bubbles off other lines
       for (const a of nodes) {
-        const lines = segs.concat(nodes.filter((b) => b !== a).map((b) => [this._home.x, this._home.y, b.x, b.y]));
+        const lines = segs.concat(nodes
+          .filter((b) => b !== a && b.parent !== a)
+          .map((b) => [anchor(b).x, anchor(b).y, b.x, b.y]));
         lines.forEach(([ax, ay, bx, by], i) => {
           const main = i < segs.length; // grid/solar/battery lines push harder
           const s = segDist(a.x, a.y, ax, ay, bx, by);
@@ -605,7 +638,7 @@ class RadialPowerFlowCard extends HTMLElement {
     }
 
     for (const a of nodes) this._pos.set(a.key, { x: a.x, y: a.y });
-    return nodes;
+    return nodes.map(({ parent, ...rest }) => rest);
   }
 
   // ---------- update ----------
@@ -621,14 +654,19 @@ class RadialPowerFlowCard extends HTMLElement {
     const devs = c.devices.map((d) => {
       if (d.other) return { d, w: null };
       const w = this._deviceValue(d);
-      if (w != null) tracked += Math.max(w, 0);
+      // children are already inside their parent's reading
+      if (w != null && !d.parent) tracked += Math.max(w, 0);
       return { d, w };
     });
     const other = devs.find((x) => x.d.other);
     if (other) other.w = Math.max(src.home - tracked, 0);
 
-    const visible = devs.filter(({ w }) => !(c.hide_zero && (w ?? 0) < c.zero_threshold));
-    const placed = this._layout(visible.map(({ d, w }) => ({ key: d.key, r: this._radius(w) })));
+    const hidden = new Set();
+    for (const { d, w } of devs) {
+      if ((d.parent && hidden.has(d.parent)) || (c.hide_zero && (w ?? 0) < c.zero_threshold)) hidden.add(d.key);
+    }
+    const visible = devs.filter(({ d }) => !hidden.has(d.key));
+    const placed = this._layout(visible.map(({ d, w }) => ({ key: d.key, parent: d.parent, r: this._radius(w) })));
 
     // targets for animation
     const target = (key, x, y, r) => {
@@ -770,7 +808,7 @@ class RadialPowerFlowCard extends HTMLElement {
       e.g.setAttribute("transform", `translate(${p.x.toFixed(1)},${p.y.toFixed(1)})`);
       e.circle.setAttribute("r", p.r.toFixed(1));
       if (e.text) this._setBubbleText(e, e.text.value, e.text.name, p.r);
-      this._placeLink(d.key, this._home, p);
+      this._placeLink(d.key, (d.parent && cur(d.parent)) || this._home, p);
     }
 
     const pt = (k) => (k === "home" ? this._home : MAIN[k]);

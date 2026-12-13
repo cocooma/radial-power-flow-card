@@ -45,6 +45,21 @@ devices:
   - sensor.oven_power                # short form, uses friendly_name
 ```
 
+### Devices behind other devices
+
+If one meter sits upstream of others (a smart plug feeding a power strip, a sub-board), list the downstream ones as `children`. They hang off their parent with their own line, and only the parent counts toward `Other`, so nothing is counted twice:
+
+```yaml
+devices:
+  - entity: sensor.homeserver_network_power
+    name: HomeServer/Network
+    children:
+      - entity: sensor.starlink_power
+        name: Starlink
+```
+
+Children can have children of their own, and this works the same on the energy card.
+
 Any sensor can take `invert: true` if its sign is the other way round. kW sensors are converted automatically.
 
 | Option | Default | |
