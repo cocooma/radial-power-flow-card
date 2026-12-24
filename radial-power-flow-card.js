@@ -179,7 +179,7 @@ class RadialPowerFlowCard extends HTMLElement {
     const cc = this._config;
     // house breakdown only makes sense with more than one source
     cc.house_sources = cc.show_house_sources && !!(cc.solar || cc.battery);
-    this._home = { ...HOME, r: cc.house_sources ? (cc.battery ? 70 : 58) : HOME.r };
+    this._home = { ...HOME, r: cc.house_sources ? 58 : HOME.r };
     if (this._config.show_other) {
       this._config.devices.push({
         key: "other", name: this._config.other_name, color: "#9e9e9e", other: true,
@@ -319,12 +319,6 @@ class RadialPowerFlowCard extends HTMLElement {
           dot: el("circle", { cx: -25, r: 3.5, fill: color }, home.g),
           txt: el("text", { x: -18, "font-size": 10.5, class: "name" }, home.g),
         }));
-      if (c.battery) {
-        // what is charging the battery: solar / grid, on one line
-        const t = el("text", { "text-anchor": "middle", "font-size": 9.5, class: "name hidden" }, home.g);
-        const part = (fill) => el("tspan", fill ? { fill } : {}, t);
-        home.charge = { t, arrow: part(), sd: part(COLORS.solar), sv: part(), gd: part(COLORS.grid), gv: part() };
-      }
       home.tip = el("title", {}, home.g);
     }
     this._els.set("home", home);
@@ -700,10 +694,6 @@ class RadialPowerFlowCard extends HTMLElement {
     this._values = {
       home: src.home, solar: src.solar, grid: this._gridLabel(src),
       homeSources: { solar: f.solarToHome, grid: f.gridToHome, battery: f.batteryToHome },
-      batteryCharge: {
-        total: src.charge, solar: f.solarToBattery, grid: f.gridToBattery,
-        estimated: src.gridCharge == null,
-      },
     };
     for (const { d, w } of devs) {
       const e = this._els.get(d.key);
@@ -801,7 +791,7 @@ class RadialPowerFlowCard extends HTMLElement {
     const h = this._els.get("home");
     h.g.setAttribute("transform", `translate(${this._home.x},${this._home.y})`);
     h.circle.setAttribute("r", this._home.r);
-    if (h.sources) this._drawHouseSources(h, home, this._values.homeSources, this._values.batteryCharge);
+    if (h.sources) this._drawHouseSources(h, home, this._values.homeSources);
     else this._setBubbleText(h, this._fmt(home), "House", this._home.r, 18);
 
     if (c.grid) {
@@ -840,12 +830,11 @@ class RadialPowerFlowCard extends HTMLElement {
     }
   }
 
-  _drawHouseSources(h, total, by, chg) {
+  _drawHouseSources(h, total, by) {
     const r = this._home.r;
     const icon = 16, vs = 18, ls = 14;
     const n = h.sources.length;
-    const charging = !!h.charge && chg.total >= this._config.zero_threshold;
-    let y = -(icon + 2 + vs + 4 + (n + (charging ? 1 : 0)) * ls) / 2;
+    let y = -(icon + 2 + vs + 4 + n * ls) / 2;
     h.icon.setAttribute("transform", `translate(${-icon / 2},${y}) scale(${icon / 24})`);
     y += icon + 2;
     h.val.setAttribute("font-size", vs);
@@ -872,23 +861,7 @@ class RadialPowerFlowCard extends HTMLElement {
       start += len;
       tip.push(`${this._fmt(v)} from ${s.key}`);
     });
-    let text = `House ${this._fmt(total)}: ${tip.join(", ")}`;
-    if (h.charge) {
-      const c = h.charge;
-      c.t.classList.toggle("hidden", !charging);
-      if (charging) {
-        const ly = y + ls / 2 + n * ls + 2;
-        c.t.setAttribute("y", ly.toFixed(1));
-        c.arrow.textContent = "↓";
-        c.sd.textContent = "● ";
-        c.sv.textContent = `${this._fmt(chg.solar)} `;
-        c.gd.textContent = "● ";
-        c.gv.textContent = this._fmt(chg.grid);
-        text += `. Battery charging ${this._fmt(chg.total)}: ${this._fmt(chg.solar)} from solar, ` +
-          `${this._fmt(chg.grid)} from grid${chg.estimated ? " (estimated)" : ""}`;
-      }
-    }
-    h.tip.textContent = text;
+    h.tip.textContent = `House ${this._fmt(total)}: ${tip.join(", ")}`;
   }
 
   // bend > 0 curves the line to the left of a -> b
