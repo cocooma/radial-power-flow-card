@@ -78,7 +78,7 @@ Any sensor can take `invert: true` if its sign is the other way round. kW sensor
 
 Clicking a bubble opens more-info for its entity.
 
-With solar or a battery configured, the house bubble shows where its power comes from: a line each for solar (orange), grid (blue) and battery (green), and a ring around it with each source's share. Hover it for the numbers.
+With solar or a battery configured, the house bubble shows where its power comes from: a line each for solar (orange), grid (blue) and battery (green), and a ring around it with each source's share. Hover it for the numbers. With a battery too, a last line shows what is charging it (solar and grid dots with their share).
 
 ## Energy card
 
