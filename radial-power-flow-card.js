@@ -225,13 +225,24 @@ class RadialPowerFlowCard extends HTMLElement {
     return { value: (net > 0 ? "→ " : net < 0 ? "← " : "") + this._fmt(net), name: "Grid" };
   }
 
-  _batteryLabel(s) {
+  _batteryLabel(s, f) {
     const net = s.discharge - s.charge;
-    return {
+    const out = {
       top: s.soc == null ? "" : `${Math.round(s.soc)}%`,
       topSize: 22,
       bottom: net === 0 ? this._fmt(0) : `${net < 0 ? "↓" : "↑"} ${this._fmt(net)}`,
     };
+    return this._withChargeSplit(out, s, f);
+  }
+
+  // where the charge is coming from right now: solar, grid
+  _withChargeSplit(out, s, f) {
+    if (f && s.charge >= this._config.zero_threshold && (this._config.solar || s.gridCharge != null)) {
+      out.split = [this._fmt(f.solarToBattery), this._fmt(f.gridToBattery)];
+      out.tip = `Charging ${this._fmt(s.charge)}: ${this._fmt(f.solarToBattery)} from solar, ` +
+        `${this._fmt(f.gridToBattery)} from grid${s.gridCharge == null ? " (estimated)" : ""}`;
+    }
+    return out;
   }
 
   getCardSize() { return 8; }
@@ -498,7 +509,7 @@ class RadialPowerFlowCard extends HTMLElement {
     // where the charge came from: solar, grid
     const split = [COLORS.solar, COLORS.grid].map((color) => ({
       dot: el("circle", { cx: -25, r: 3.5, fill: color, class: "hidden" }, g),
-      txt: el("text", { x: -18, "font-size": 10.5, class: "name hidden" }, g),
+      txt: el("text", { x: -18, "font-size": 10.5, class: "name hidden", style: "paint-order:stroke;stroke:var(--card-background-color,#fff);stroke-width:3px;stroke-linejoin:round" }, g),
     }));
     const tip = el("title", {}, g);
     if (entity) g.addEventListener("click", () => this._moreInfo(entity));
@@ -1031,12 +1042,7 @@ class RadialEnergyFlowCard extends RadialPowerFlowCard {
 
   _batteryLabel(s, f) {
     const out = { top: `↓ ${this._fmt(s.charge)}`, topSize: 13, bottom: `↑ ${this._fmt(s.discharge)}` };
-    if (s.charge >= this._config.zero_threshold && (this._config.solar || s.gridCharge != null)) {
-      out.split = [this._fmt(f.solarToBattery), this._fmt(f.gridToBattery)];
-      out.tip = `Charged ${this._fmt(s.charge)}: ${this._fmt(f.solarToBattery)} from solar, ` +
-        `${this._fmt(f.gridToBattery)} from grid${s.gridCharge == null ? " (estimated)" : ""}`;
-    }
-    return out;
+    return this._withChargeSplit(out, s, f);
   }
 }
 
